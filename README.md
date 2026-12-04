@@ -210,3 +210,11 @@ The dashboard header includes a simulation controller with cadences of `1.0s`, `
 - **Offline Dataset Grounding**: Models are currently trained on benchmark flow captures and require retraining or fine-tuning for specific operational networks.
 - **In-Memory Inference**: Real-time packet parsing via DPDK or eBPF/XDP is planned for Phase 2; Phase 1 operates via flow summary ingestion over HTTP.
 - **Single-Node SQLite**: Persistence uses local SQLite (`routesense.db`); distributed deployments will transition to PostgreSQL/TimescaleDB.
+
+## Notes
+
+- **ML models:** saved with scikit-learn 1.9.1. The Ryu environment currently runs 1.7.2 (Python 3.10, where 1.9.1 isn't installable). The models load, but detection quality is not yet validated against labelled traffic.
+- **Network Topology page:** a static illustration of the Mininet setup (s1, h1, h2), not live controller data.
+- **Ryu database:** `ryu_controller/routesense.db` is created at runtime and is not committed.
+- **Frontend API address:** copy `frontend/.env.example` to `frontend/.env` and set `VITE_API_BASE_URL` (use the VM's IP if the frontend runs on your Mac).
+- **Endpoints:** `/api/events` serves real Ryu detections; `/api/events/simulated` serves simulation data from `/api/predict`.
