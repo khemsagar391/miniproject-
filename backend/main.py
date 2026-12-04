@@ -17,6 +17,7 @@ import models
 import schemas
 from database import engine, get_db
 from ml_service import MLService
+from mitigation_service import MitigationService, get_ryu_db_path
 
 
 # Create database tables for the backend's simulation database
@@ -35,12 +36,13 @@ app.add_middleware(
 )
 
 
-# Initialize ML Service
+# Initialize ML & Mitigation Services
 ml_service = MLService()
+mitigation_service = MitigationService()
 
 
 # Real Ryu/SQLite database
-RYU_DATABASE_PATH = Path(__file__).resolve().parent.parent / "ryu_controller" / "routesense.db"
+RYU_DATABASE_PATH = get_ryu_db_path()
 
 
 @app.get("/api/health")
@@ -121,28 +123,49 @@ def get_events(limit: int = Query(100, ge=1, le=1000)):
     connection = None
 
     try:
-        if not RYU_DATABASE_PATH.exists():
+        db_path = get_ryu_db_path()
+        if not db_path.exists():
             return []
-        connection = sqlite3.connect(f"file:{RYU_DATABASE_PATH}?mode=ro", uri=True)
+        connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
         connection.row_factory = sqlite3.Row
 
         cursor = connection.cursor()
+        cursor.execute("PRAGMA table_info(detection_events)")
+        columns = {row["name"] for row in cursor.fetchall()}
+        if not columns:
+            return []
+
+        optional_cols = [
+            col for col in (
+                "rf_confidence",
+                "src_ip",
+                "dst_ip",
+                "src_port",
+                "dst_port",
+                "protocol",
+                "protocol_name",
+                "flow_key",
+            )
+            if col in columns
+        ]
+        select_cols = [
+            "id",
+            "timestamp",
+            "total_packets",
+            "total_bytes",
+            "duration_us",
+            "packets_per_sec",
+            "bytes_per_sec",
+            "avg_packet_size",
+            "rf_prediction",
+            "anomaly_score",
+            "anomaly_threshold",
+            "detection",
+        ] + optional_cols
 
         cursor.execute(
-            """
-            SELECT
-                id,
-                timestamp,
-                total_packets,
-                total_bytes,
-                duration_us,
-                packets_per_sec,
-                bytes_per_sec,
-                avg_packet_size,
-                rf_prediction,
-                anomaly_score,
-                anomaly_threshold,
-                detection
+            f"""
+            SELECT {", ".join(select_cols)}
             FROM detection_events
             ORDER BY id DESC
             LIMIT ?
@@ -171,6 +194,7 @@ def get_events(limit: int = Query(100, ge=1, le=1000)):
 
             duration_us = float(row["duration_us"])
 
+            row_keys = row.keys()
             events.append({
                 "id": row["id"],
                 "timestamp": row["timestamp"],
@@ -182,11 +206,19 @@ def get_events(limit: int = Query(100, ge=1, le=1000)):
                 "bytes_per_sec": float(row["bytes_per_sec"]),
                 "avg_packet_size": float(row["avg_packet_size"]),
                 "rf_prediction_class": row["rf_prediction"],
+                "rf_confidence": float(row["rf_confidence"]) if "rf_confidence" in row_keys and row["rf_confidence"] is not None else None,
                 "anomaly_score": float(row["anomaly_score"]),
                 "anomaly_threshold": float(row["anomaly_threshold"]),
                 "is_anomaly": is_anomaly,
                 "overall_status": overall_status,
-                "is_simulated": False
+                "is_simulated": False,
+                "src_ip": row["src_ip"] if "src_ip" in row_keys else None,
+                "dst_ip": row["dst_ip"] if "dst_ip" in row_keys else None,
+                "src_port": row["src_port"] if "src_port" in row_keys else None,
+                "dst_port": row["dst_port"] if "dst_port" in row_keys else None,
+                "protocol": row["protocol"] if "protocol" in row_keys else None,
+                "protocol_name": row["protocol_name"] if "protocol_name" in row_keys else None,
+                "flow_key": row["flow_key"] if "flow_key" in row_keys else None,
             })
 
         return events
@@ -205,3 +237,63 @@ def get_events(limit: int = Query(100, ge=1, le=1000)):
     finally:
         if connection:
             connection.close()
+
+
+# ============================================================
+# Mitigation Endpoints
+# ============================================================
+
+@app.get("/api/mitigation/config", response_model=schemas.MitigationConfigResponse)
+def get_mitigation_config():
+    try:
+        return mitigation_service.get_config()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to read mitigation config: {e}")
+
+
+@app.post("/api/mitigation/config", response_model=schemas.MitigationConfigResponse)
+def update_mitigation_config(payload: schemas.MitigationConfigUpdate):
+    try:
+        updates = payload.model_dump(exclude_none=True)
+        return mitigation_service.update_config(updates)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to update mitigation config: {e}")
+
+
+@app.get("/api/mitigation/history", response_model=List[schemas.MitigationActionResponse])
+def get_mitigation_history(limit: int = Query(100, ge=1, le=1000)):
+    try:
+        return mitigation_service.get_history(limit=limit)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to read mitigation history: {e}")
+
+
+@app.get("/api/mitigation/blocked", response_model=List[schemas.BlockedFlowResponse])
+def get_blocked_flows():
+    try:
+        return mitigation_service.get_blocked_flows()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to read blocked flows: {e}")
+
+
+@app.post("/api/mitigation/unblock/{flow_id}", response_model=schemas.BlockedFlowResponse)
+def unblock_flow(flow_id: int):
+    try:
+        result = mitigation_service.unblock_flow(flow_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail=f"Blocked flow #{flow_id} not found.")
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to unblock flow: {e}")
+
+
+@app.get("/api/mitigation/stats", response_model=schemas.MitigationStatsResponse)
+def get_mitigation_stats():
+    try:
+        return mitigation_service.get_stats()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to read mitigation stats: {e}")

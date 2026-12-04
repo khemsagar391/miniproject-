@@ -174,11 +174,36 @@ Ingests a flow record, calculates derived rates, executes dual-stage model infer
 ```
 
 ### `GET /api/events?limit=100`
-Retrieves chronological history of evaluated flow events from SQLite storage.
+Retrieves chronological history of evaluated flow events from `ryu_controller/routesense.db`.
+
+### Automatic Attack Mitigation Endpoints
+
+- `GET /api/mitigation/config` — Retrieve current mitigation settings (`mitigation_enabled`, `dry_run`, `rf_confidence_threshold`, `consecutive_windows`, `block_duration_sec`, `require_anomaly_support`).
+- `POST /api/mitigation/config` — Update mitigation settings (enable/disable automatic mitigation, switch between dry-run and active OpenFlow blocking, adjust thresholds or block duration).
+- `GET /api/mitigation/history?limit=100` — Retrieve mitigation action audit history (`Proposed`, `Blocked`, `Failed`, `Unblocked`).
+- `GET /api/mitigation/blocked` — Retrieve currently blocked or dry-run proposed 5-tuple flows.
+- `POST /api/mitigation/unblock/{flow_id}` — Manually unblock a flow (clears dry-run proposals immediately or queues OpenFlow rule deletion on the Ryu controller).
+- `GET /api/mitigation/stats` — Retrieve aggregated detection and mitigation counters.
+
+---
+
+## Automatic Attack Mitigation System (SDN + ML)
+
+RouteSense AI includes a 5-tuple SDN mitigation pipeline integrated across the Ryu controller, FastAPI backend, and React dashboard:
+
+1. **5-Tuple Flow Identification**: `ryu_controller/routesense_controller.py` learns IPv4 5-tuple forwarding entries (`ipv4_src`, `ipv4_dst`, `ip_proto`, `tcp_src`/`tcp_dst` or `udp_src`/`udp_dst`) at priority `10` (with `eth_type` on L2/ARP flows at priority `1`), and `ryu_controller/flow_collector.py` aggregates bidirectional counters per 5-tuple.
+2. **Decision Engine (`ryu_controller/mitigation_engine.py`)**: Uses Random Forest attack classification + probability confidence as the primary signal and Isolation Forest as a supporting anomaly signal. Requires configurable confidence (`0.70` default) and consecutive attack windows (`3` default) before mitigating, preventing single-observation or benign false-positive blocking.
+3. **Dry-Run Mode (Default)**: By default (`dry_run = true`), confirmed attacks are recorded as `Proposed` in `ryu_controller/routesense.db` and displayed in the dashboard **Mitigation** tab without installing OpenFlow drop rules.
+4. **Active OpenFlow Mitigation (`ryu_controller/openflow_mitigator.py`)**: When switched to Active Mode from the **Mitigation** dashboard (after confirming the safety warning), Ryu installs high-priority (`priority=100`) OpenFlow 1.3 drop rules matching only the offending 5-tuple with `hard_timeout` automatic expiration (`60s` default) and supports manual rule removal (`OFPFC_DELETE_STRICT`).
 
 ---
 
 ## Running Tests
+
+### Ryu Controller & Mitigation Unit / Pipeline Tests
+```bash
+python3 -m unittest discover -s ryu_controller/tests -p "test_*.py" -v
+```
 
 ### Backend API Tests
 Run the API integration and endpoint test suite:
@@ -193,6 +218,29 @@ Run the feature schema validation and Isolation Forest score invariant tests:
 ```bash
 ./backend/.venv/bin/pytest ml/tests/test_feature_schema.py ml/tests/test_isolation_forest.py -v
 ```
+
+### Live SDN Integration Testing (Linux / Mininet + Open vSwitch)
+Run on a Linux host/VM with Mininet, Open vSwitch, and Ryu installed:
+
+1. **Start Ryu Controller**:
+   ```bash
+   ryu-manager ryu_controller/routesense_controller.py
+   ```
+2. **Start FastAPI Backend & React Frontend**:
+   ```bash
+   ./backend/.venv/bin/uvicorn backend.main:app --host 0.0.0.0 --port 8000
+   cd frontend && npm run dev
+   ```
+3. **Launch Mininet Topology**:
+   ```bash
+   sudo mn --topo single,3 --mac --switch ovsk,protocols=OpenFlow13 --controller remote,ip=127.0.0.1,port=6653
+   ```
+4. **Verify Benign Traffic & 5-Tuple Isolation**:
+   - In Mininet, run normal traffic (e.g., `h1 ping -c 5 h2` or `iperf` on a legitimate port) and verify traffic passes without mitigation.
+5. **Verify Dry-Run & Active Mitigation**:
+   - Generate sustained single-flow attack traffic (e.g., `h1 hping3 -S -p 80 --fast 10.0.0.2` or `iperf -u -b 50M`).
+   - Confirm `Proposed` mitigation entries appear in the **Mitigation** dashboard while traffic still flows in dry-run mode.
+   - Switch to **Active Blocking** in the dashboard, verify OpenFlow drop rule installation with `sudo ovs-ofctl -O OpenFlow13 dump-flows s1` (`priority=100`, 5-tuple match, `actions=drop`), verify another flow from `h1` to `h3` (or another port) remains unaffected, and verify automatic expiration or manual **Unblock** removes the drop rule.
 
 ---
 

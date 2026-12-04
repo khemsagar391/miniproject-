@@ -11,7 +11,8 @@ import {
   Square,
   AlertTriangle,
   Cpu,
-  ChevronDown
+  ChevronDown,
+  ShieldAlert
 } from 'lucide-react';
 
 import { fetchHealth, fetchEvents, simulateFlow } from './api/client';
@@ -21,6 +22,7 @@ import Overview from './pages/Overview';
 import LiveDetection from './pages/LiveDetection';
 import TrafficAnalysis from './pages/TrafficAnalysis';
 import ThreatAnalysis from './pages/ThreatAnalysis';
+import Mitigation from './pages/Mitigation';
 import NetworkTopology from './pages/NetworkTopology';
 import SystemStatus from './pages/SystemStatus';
 
@@ -153,6 +155,12 @@ function App() {
       desc: 'Dual-model correlation & scoring'
     },
     {
+      id: 'mitigation',
+      icon: ShieldAlert,
+      label: 'Mitigation',
+      desc: 'Automatic SDN flow blocking, dry-run & unblock controls'
+    },
+    {
       id: 'topology',
       icon: Network,
       label: 'Network Topology',
@@ -183,6 +191,9 @@ function App() {
 
       case 'threat':
         return <ThreatAnalysis events={events} />;
+
+      case 'mitigation':
+        return <Mitigation isBackendUp={isBackendUp} />;
 
       case 'topology':
         return <NetworkTopology />;

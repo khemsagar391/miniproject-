@@ -5,11 +5,18 @@
 import joblib
 import numbers
 
-from config import (
-    RF_MODEL_PATH,
-    IF_MODEL_PATH,
-    BENIGN_LABEL,
-)
+try:
+    from .config import (
+        RF_MODEL_PATH,
+        IF_MODEL_PATH,
+        BENIGN_LABEL,
+    )
+except ImportError:
+    from config import (
+        RF_MODEL_PATH,
+        IF_MODEL_PATH,
+        BENIGN_LABEL,
+    )
 
 
 class MLDetector:
