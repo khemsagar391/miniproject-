@@ -16,16 +16,20 @@ interface Props {
 }
 
 const Overview: React.FC<Props> = ({ events }) => {
-  const totalFlows = events.length;
-  const benign = events.filter(e => e.rf_prediction_class === 'BENIGN').length;
-  const anomalies = events.filter(e => e.is_anomaly).length;
-  const suspicious = events.filter(e => e.rf_prediction_class !== 'BENIGN').length;
-  const simulatedCount = events.filter(e => e.is_simulated).length;
+const totalFlows = events.length;
+const anomalies = events.filter(e => e.is_anomaly).length;
+const attacks = events.filter(
+  e => e.is_anomaly || e.rf_prediction_class !== 'BENIGN'
+).length;
+const benign = events.filter(
+  e => !e.is_anomaly && e.rf_prediction_class === 'BENIGN'
+).length;
+const simulatedCount = events.filter(e => e.is_simulated).length;
   const liveCount = totalFlows - simulatedCount;
 
   // Chronological order for time series (last 20 events)
   const chartData = [...events].reverse().slice(-20).map(e => ({
-    time: new Date(e.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+    time: new Date(`${e.timestamp}Z`).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
     packets: e.total_packets,
     bytes: e.total_bytes,
     pps: Math.round(e.packets_per_sec)
@@ -63,9 +67,9 @@ const Overview: React.FC<Props> = ({ events }) => {
         />
         <MetricCard 
           label="Attacks"
-          value={suspicious}
-          subtext="Non-benign signatures"
-          valueColor={suspicious > 0 ? "text-status-threat" : "text-text-primary"}
+          value={attacks}
+          subtext="Anomaly or known attack"
+          valueColor={attacks > 0 ? "text-status-threat" : "text-text-primary"}
           accentColor="bg-status-threat"
         />
       </div>
@@ -178,7 +182,7 @@ const Overview: React.FC<Props> = ({ events }) => {
                 {events.slice(0, 6).map(e => (
                   <tr key={e.id} className="hover:bg-surface-hover/70 transition-colors">
                     <td className="px-4 py-2.5 font-mono text-text-secondary text-[11px] whitespace-nowrap">
-                      {new Date(e.timestamp).toLocaleTimeString([], { hour12: false })}
+                      {new Date(`${e.timestamp}Z`).toLocaleTimeString([], { hour12: false })}
                     </td>
                     <td className="px-3 py-2.5 font-mono text-text-muted text-[11px]">
                       #{e.id}

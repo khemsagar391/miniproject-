@@ -49,3 +49,8 @@ test.css
 !ml/models/*.joblib
 !ml/models/*.npz
 !ml/models/*.json
+
+# Local backend environment and backup files
+backend-env/
+backend/main.py.backup
+frontend/src/pages/Overview.tsx.backup
