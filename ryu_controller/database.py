@@ -217,6 +217,28 @@ def initialize_database(db_path=None):
         """
     )
 
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS topology_switches (
+            dpid TEXT PRIMARY KEY,
+            status TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS topology_hosts (
+            ip TEXT PRIMARY KEY,
+            mac TEXT NOT NULL,
+            dpid TEXT NOT NULL,
+            port_no INTEGER NOT NULL,
+            last_seen TEXT NOT NULL
+        )
+        """
+    )
+
     connection.commit()
     connection.close()
 
@@ -898,4 +920,101 @@ def get_mitigation_stats(now: datetime | None = None, db_path=None) -> dict:
         "unblocked_count": counts_by_result.get("Unblocked", 0),
         "mitigation_enabled": cfg["mitigation_enabled"],
         "dry_run": cfg["dry_run"],
+    }
+
+
+# ============================================================
+# Topology Discovery Persistence
+# ============================================================
+
+def upsert_topology_switch(dpid, status: str = "connected", db_path=None):
+    initialize_database(db_path)
+    connection = get_connection(db_path)
+    cursor = connection.cursor()
+    cursor.execute(
+        """
+        INSERT INTO topology_switches (dpid, status, updated_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(dpid) DO UPDATE SET
+            status = excluded.status,
+            updated_at = excluded.updated_at
+        """,
+        (str(dpid), status, _format_ts()),
+    )
+    connection.commit()
+    connection.close()
+
+
+def upsert_topology_host(ip: str, mac: str, dpid, port_no: int, db_path=None):
+    if not ip:
+        return
+    initialize_database(db_path)
+    connection = get_connection(db_path)
+    cursor = connection.cursor()
+    cursor.execute(
+        """
+        INSERT INTO topology_hosts (ip, mac, dpid, port_no, last_seen)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(ip) DO UPDATE SET
+            mac = excluded.mac,
+            dpid = excluded.dpid,
+            port_no = excluded.port_no,
+            last_seen = excluded.last_seen
+        """,
+        (str(ip), str(mac or ""), str(dpid), int(port_no), _format_ts()),
+    )
+    connection.commit()
+    connection.close()
+
+
+def get_topology_snapshot(db_path=None) -> dict:
+    initialize_database(db_path)
+    connection = get_connection(db_path)
+    cursor = connection.cursor()
+
+    cursor.execute("SELECT dpid, status, updated_at FROM topology_switches ORDER BY dpid ASC")
+    switches = [dict(row) for row in cursor.fetchall()]
+
+    cursor.execute("SELECT ip, mac, dpid, port_no, last_seen FROM topology_hosts ORDER BY ip ASC")
+    hosts_by_ip = {row["ip"]: dict(row) for row in cursor.fetchall()}
+
+    # Backfill any hosts seen in detection_events if not yet in topology_hosts
+    cursor.execute(
+        """
+        SELECT src_ip, dst_ip, source_mac, destination_mac, timestamp
+        FROM detection_events
+        WHERE src_ip != '' OR dst_ip != ''
+        ORDER BY id DESC
+        LIMIT 100
+        """
+    )
+    for row in cursor.fetchall():
+        for ip_col, mac_col in (("src_ip", "source_mac"), ("dst_ip", "destination_mac")):
+            ip_val = row[ip_col]
+            if ip_val and ip_val not in hosts_by_ip:
+                hosts_by_ip[ip_val] = {
+                    "ip": ip_val,
+                    "mac": row[mac_col] or "",
+                    "dpid": switches[0]["dpid"] if switches else "1",
+                    "port_no": 0,
+                    "last_seen": row["timestamp"],
+                }
+
+    cursor.execute(
+        """
+        SELECT *
+        FROM blocked_flows
+        WHERE status IN ('Expired', 'Unblocked')
+          AND mode = 'active'
+        ORDER BY id DESC
+        LIMIT 20
+        """
+    )
+    recently_released = [dict(row) for row in cursor.fetchall()]
+
+    connection.close()
+    return {
+        "switches": switches,
+        "hosts": list(hosts_by_ip.values()),
+        "recently_released": recently_released,
     }

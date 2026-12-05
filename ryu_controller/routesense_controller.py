@@ -27,6 +27,8 @@ from database import (
     insert_mitigation_action,
     mark_flow_unblocked,
     upsert_blocked_flow,
+    upsert_topology_host,
+    upsert_topology_switch,
 )
 from feature_extractor import FeatureExtractor
 from flow_collector import FlowCollector
@@ -139,11 +141,19 @@ class RouteSenseController(simple_switch_13.SimpleSwitch13):
             if datapath.id not in self.datapaths:
                 self.datapaths[datapath.id] = datapath
                 self.logger.info("RouteSense: Switch connected | DPID=%s", datapath.id)
+                try:
+                    upsert_topology_switch(datapath.id, "connected")
+                except Exception as exc:
+                    self.logger.debug("Topology switch upsert failed: %s", exc)
 
         elif ev.state == DEAD_DISPATCHER:
             if datapath.id in self.datapaths:
                 del self.datapaths[datapath.id]
                 self.logger.info("RouteSense: Switch disconnected | DPID=%s", datapath.id)
+                try:
+                    upsert_topology_switch(datapath.id, "disconnected")
+                except Exception as exc:
+                    self.logger.debug("Topology switch disconnect failed: %s", exc)
 
     # ========================================================
     # OpenFlow Flow Installation (5-Tuple IPv4 + L2 Fallback)
@@ -207,6 +217,10 @@ class RouteSenseController(simple_switch_13.SimpleSwitch13):
         if out_port != ofproto.OFPP_FLOOD:
             ip_pkt = pkt.get_protocol(ipv4.ipv4)
             if ip_pkt is not None:
+                try:
+                    upsert_topology_host(ip_pkt.src, src, datapath.id, in_port)
+                except Exception:
+                    pass
                 match_kwargs = {
                     "in_port": in_port,
                     "eth_type": ether_types.ETH_TYPE_IP,
@@ -315,11 +329,43 @@ class RouteSenseController(simple_switch_13.SimpleSwitch13):
             avg_packet_size = float(features["avg_packet_size"].iloc[0])
 
             self.logger.info(
-                "RouteSense ML | %s | RF=%s | Conf=%.4f | IF=%.6f | Detection=%s",
+                "RouteSense DEBUG | ML INPUT | %s | "
+                "total_packets=%.2f | total_bytes=%.2f | duration_s=%.6f | "
+                "packets_per_sec=%.6f | bytes_per_sec=%.6f | avg_packet_size=%.6f",
+                stats["flow_key"],
+                float(stats["total_packets"]),
+                float(stats["total_bytes"]),
+                float(features["duration_s"].iloc[0]),
+                packets_per_sec,
+                bytes_per_sec,
+                avg_packet_size,
+            )
+
+            self.logger.info(
+                "RouteSense DEBUG | X=%s",
+                X[0].tolist(),
+            )
+
+            self.logger.info(
+                "RouteSense FEATURES | %s | Packets=%d | Bytes=%d | "
+                "Duration=%.0f us | PPS=%.2f | BPS=%.2f | AvgSize=%.2f",
+                stats["flow_key"],
+                stats["total_packets"],
+                stats["total_bytes"],
+                stats["duration_us"],
+                packets_per_sec,
+                bytes_per_sec,
+                avg_packet_size,
+            )
+
+            self.logger.info(
+                "RouteSense ML | %s | RF=%s | Confidence=%.4f | "
+                "IF Score=%.6f | Threshold=%.6f | Detection=%s",
                 stats["flow_key"],
                 result["rf_prediction"],
                 result["rf_confidence"],
                 result["anomaly_score"],
+                self.ml_detector.if_threshold,
                 result["detection"],
             )
 

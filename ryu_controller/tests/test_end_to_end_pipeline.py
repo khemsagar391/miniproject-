@@ -210,6 +210,77 @@ class TestEndToEndMitigationPipeline(unittest.TestCase):
         self.assertEqual(dp.sent_msgs[0].match["tcp_dst"], 80)
         self.assertNotIn("eth_src", dp.sent_msgs[0].match)
 
+    def test_real_ml_sustained_fixed_five_tuple_udp_triggers_dry_run_propose_block(self):
+        collector = FlowCollector()
+        engine = MitigationEngine(
+            MitigationConfig(
+                mitigation_enabled=True,
+                dry_run=True,
+                rf_confidence_threshold=0.70,
+                consecutive_windows=3,
+                block_duration_sec=60,
+            )
+        )
+        dp = MockDatapath(dpid=1)
+
+        # Simulate sustained fixed-5-tuple UDP stream (10 pkts/2s, 500 B/pkt)
+        # matching `hping3 --udp -k -s 5555 -p 80 -d 458 -i u200000 10.0.0.2`
+        # across 3 consecutive polls at t=10s, 12s, 14s.
+        collector.process_stats([
+            flow_stat("10.0.0.1", "10.0.0.2", 5555, 80, 17, 40, 20000, 8),
+        ])
+
+        decisions = []
+        t0 = datetime(2026, 12, 5, 12, 0, 0, tzinfo=timezone.utc)
+        for idx, dur_s in enumerate((10, 12, 14), start=1):
+            pkts_cum = 40 + idx * 10
+            bytes_cum = pkts_cum * 500
+            outputs = self._run_ml(
+                collector,
+                [flow_stat("10.0.0.1", "10.0.0.2", 5555, 80, 17, pkts_cum, bytes_cum, dur_s)],
+            )
+            self.assertEqual(len(outputs), 1)
+            flow_info, ml_res = next(iter(outputs.values()))
+            self.assertNotEqual(ml_res["rf_prediction"], "BENIGN")
+            self.assertGreaterEqual(ml_res["rf_confidence"], 0.70)
+
+            now = t0 + timedelta(seconds=dur_s)
+            d = engine.evaluate(flow_info, ml_res, now=now)
+            decisions.append(d)
+
+        self.assertEqual([d.action for d in decisions], ["MONITOR", "MONITOR", "PROPOSE_BLOCK"])
+        self.assertEqual(decisions[-1].mode, "dry_run")
+        # Dry-run must NOT install any OpenFlow drop rule
+        self.assertEqual(len(dp.sent_msgs), 0)
+
+        d_final = decisions[-1]
+        ryu_db.insert_mitigation_action(
+            flow_key=d_final.flow_key,
+            canonical_key=d_final.canonical_key,
+            src_ip=d_final.src_ip,
+            dst_ip=d_final.dst_ip,
+            src_port=d_final.src_port,
+            dst_port=d_final.dst_port,
+            protocol=d_final.protocol,
+            protocol_name=d_final.protocol_name,
+            attack_type=d_final.attack_type,
+            detection_type=d_final.event_category,
+            rf_confidence=d_final.rf_confidence,
+            anomaly_score=d_final.anomaly_score,
+            if_supported=d_final.if_supported,
+            consecutive_hits=d_final.consecutive_hits,
+            mode="dry_run",
+            result="Proposed",
+            action="PROPOSE_BLOCK",
+            reason=d_final.reason,
+            block_duration_sec=d_final.block_duration_sec,
+            db_path=self.db_path,
+        )
+        history = ryu_db.get_mitigation_history(db_path=self.db_path)
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["action"], "PROPOSE_BLOCK")
+        self.assertEqual(history[0]["result"], "Proposed")
+
 
 if __name__ == "__main__":
     unittest.main()

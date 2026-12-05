@@ -125,6 +125,103 @@ export interface MitigationStats {
   dry_run: boolean;
 }
 
+export interface TopologySwitch {
+  id: string;
+  label: string;
+  dpid: string;
+  status: string;
+  updated_at?: string | null;
+}
+
+export interface TopologyBlock extends BlockedFlow {
+  scope: 'host_wide' | 'five_tuple';
+  block_state: 'HOST ISOLATED' | 'FLOW BLOCKED' | 'DRY-RUN PROPOSED';
+}
+
+export interface TopologyHost {
+  id: string;
+  label: string;
+  ip: string;
+  mac: string;
+  switch_dpid: string;
+  port_no: number;
+  status:
+    | 'connected'
+    | 'suspicious'
+    | 'attacking'
+    | 'flow_blocked'
+    | 'host_isolated'
+    | 'verifying_recovery'
+    | 'disconnected';
+  last_seen?: string | null;
+  active_blocks_count: number;
+  proposed_blocks_count: number;
+  blocked_flows: TopologyBlock[];
+}
+
+export interface TopologyLink {
+  id: string;
+  source: string;
+  target: string;
+  host_ip: string;
+  status:
+    | 'normal'
+    | 'suspicious'
+    | 'attack'
+    | 'flow_blocked'
+    | 'host_isolated'
+    | 'verifying_recovery';
+  packets_per_sec: number;
+  bytes_per_sec: number;
+  total_packets: number;
+  total_bytes: number;
+  flow_count: number;
+  direction: 'outbound' | 'inbound' | 'bidirectional' | 'idle';
+}
+
+export interface RecoveryEvent {
+  host_ip: string;
+  host_label: string;
+  flow_key: string;
+  unblocked_at: string;
+  recovered_at: string;
+  status: string;
+  message: string;
+}
+
+export interface TopologyStats {
+  total_devices: number;
+  connected_devices: number;
+  isolated_devices: number;
+  flow_blocked_devices: number;
+  active_attacks: number;
+  total_monitored_flows: number;
+  current_traffic_volume_bytes: number;
+  mitigation_enabled: boolean;
+  dry_run: boolean;
+  total_attacks_detected: number;
+  total_mitigation_actions: number;
+  active_blocked_count: number;
+  proposed_active_count: number;
+}
+
+export interface TopologyResponse {
+  ryu_connected: boolean;
+  controller: {
+    name: string;
+    endpoint: string;
+    status: 'connected' | 'standby';
+  };
+  switches: TopologySwitch[];
+  hosts: TopologyHost[];
+  links: TopologyLink[];
+  active_blocks: TopologyBlock[];
+  recent_events: EventResponse[];
+  recent_mitigations: MitigationAction[];
+  recovery_events: RecoveryEvent[];
+  stats: TopologyStats;
+}
+
 export const fetchHealth = async (): Promise<HealthResponse> => {
   const res = await fetch(`${API_BASE_URL}/api/health`);
   if (!res.ok) throw new Error('Health check failed');
@@ -188,5 +285,11 @@ export const unblockFlow = async (flowId: number): Promise<BlockedFlow> => {
 export const fetchMitigationStats = async (): Promise<MitigationStats> => {
   const res = await fetch(`${API_BASE_URL}/api/mitigation/stats`);
   if (!res.ok) throw new Error('Failed to fetch mitigation statistics');
+  return res.json();
+};
+
+export const fetchTopology = async (): Promise<TopologyResponse> => {
+  const res = await fetch(`${API_BASE_URL}/api/topology`);
+  if (!res.ok) throw new Error('Failed to fetch live topology state');
   return res.json();
 };

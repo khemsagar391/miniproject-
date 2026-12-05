@@ -297,3 +297,11 @@ def get_mitigation_stats():
         return mitigation_service.get_stats()
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to read mitigation stats: {e}")
+
+
+@app.get("/api/topology")
+def get_topology():
+    try:
+        return mitigation_service.get_topology_state()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to read topology telemetry: {e}")

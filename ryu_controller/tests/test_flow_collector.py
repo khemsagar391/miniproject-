@@ -92,7 +92,9 @@ class TestFlowCollectorFiveTuple(unittest.TestCase):
                 byte_count=4000,
             ),
         ]
-        self.assertEqual(collector.process_stats(poll1), {})
+        # First poll emits initial counters for newly observed flows (e.g. short-lived pingall)
+        initial_flows = collector.process_stats(poll1)
+        self.assertEqual(len(initial_flows), 2)
 
         # Second poll reports deltas
         poll2 = [
@@ -165,6 +167,40 @@ class TestFlowCollectorFiveTuple(unittest.TestCase):
         ]
         self.assertEqual(collector.process_stats(stats), {})
         self.assertEqual(collector.process_stats(stats), {})
+
+    def test_short_lived_icmp_pingall_emitted_on_first_poll(self):
+        collector = FlowCollector()
+        poll1 = [
+            make_stat(
+                ipv4_src="10.0.0.1",
+                ipv4_dst="10.0.0.2",
+                ip_proto=1,
+                packet_count=2,
+                byte_count=196,
+                duration_sec=0,
+                duration_nsec=25_000_000,
+            ),
+            make_stat(
+                ipv4_src="10.0.0.2",
+                ipv4_dst="10.0.0.1",
+                ip_proto=1,
+                eth_src="00:00:00:00:00:02",
+                eth_dst="00:00:00:00:00:01",
+                packet_count=2,
+                byte_count=196,
+                duration_sec=0,
+                duration_nsec=25_000_000,
+            ),
+        ]
+        flows = collector.process_stats(poll1)
+        self.assertEqual(len(flows), 1)
+        flow = next(iter(flows.values()))
+        self.assertEqual(flow["protocol"], 1)
+        self.assertEqual(flow["protocol_name"], "ICMP")
+        self.assertEqual(flow["total_packets"], 4)
+        self.assertEqual(flow["total_bytes"], 392)
+        # Subsequent idle poll emits nothing
+        self.assertEqual(collector.process_stats(poll1), {})
 
 
 if __name__ == "__main__":

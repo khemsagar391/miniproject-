@@ -196,7 +196,7 @@ function App() {
         return <Mitigation isBackendUp={isBackendUp} />;
 
       case 'topology':
-        return <NetworkTopology />;
+        return <NetworkTopology isBackendUp={isBackendUp} />;
 
       case 'system':
         return (

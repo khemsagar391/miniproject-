@@ -135,25 +135,29 @@ class FlowCollector:
         previous = self.previous_counters.get(flow_key)
 
         if previous is None:
-            # First observation of this flow: record baseline counters and wait for next poll.
+            # First observation of this flow: record baseline counters.
             self.previous_counters[flow_key] = {
                 "packet_count": current_packets,
                 "byte_count": current_bytes,
             }
-            return
-
-        packet_delta = current_packets - previous["packet_count"]
-        byte_delta = current_bytes - previous["byte_count"]
-
-        if packet_delta < 0:
+            if current_packets == 0 and current_bytes == 0:
+                return
+            # Emit initial counters so short-lived flows (e.g. pingall) are not dropped.
             packet_delta = current_packets
-        if byte_delta < 0:
             byte_delta = current_bytes
+        else:
+            packet_delta = current_packets - previous["packet_count"]
+            byte_delta = current_bytes - previous["byte_count"]
 
-        self.previous_counters[flow_key] = {
-            "packet_count": current_packets,
-            "byte_count": current_bytes,
-        }
+            if packet_delta < 0:
+                packet_delta = current_packets
+            if byte_delta < 0:
+                byte_delta = current_bytes
+
+            self.previous_counters[flow_key] = {
+                "packet_count": current_packets,
+                "byte_count": current_bytes,
+            }
 
         if packet_delta == 0 and byte_delta == 0:
             return
